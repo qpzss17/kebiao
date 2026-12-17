@@ -2,7 +2,7 @@
 'use strict';
 
 const KEY = 'kebiao.v1';
-const BUILD = '2026-09-20b';
+const BUILD = '2026-12-16a';
 const RH = 52;
 const TIME_COL = 34;
 const DAY_MIN_W = 58;
@@ -139,6 +139,7 @@ function freshState() {
   return {
     v: 1, semesters: [sem], activeSem: sem.id,
     courses: seedCourses(sem.id, sem.weeks, sem.periods.length),
+    seedRev: (window.SEED && window.SEED.rev) || undefined,
     ui: { theme: 'auto' },
   };
 }
@@ -151,7 +152,23 @@ function autoSeedActive(s) {
   applySemSeed(act);
   const added = seedCourses(act.id, act.weeks, act.periods.length);
   added.forEach((c) => s.courses.push(c));
+  s.seedRev = window.SEED && window.SEED.rev;
   return added.length;
+}
+
+/* 每周自动更新：seed.js 顶部的 rev 一变，就自动用新预设覆盖当前学期的课程（手机上不用手动点） */
+function autoApplySeedRev(s) {
+  const rev = window.SEED && window.SEED.rev;
+  if (!rev || s.seedRev === rev) return 0;
+  const act = s.semesters.find((x) => x.id === s.activeSem) || s.semesters[0];
+  const preset = window.SEED && Array.isArray(window.SEED.courses) ? window.SEED.courses.filter((c) => c && c.name) : [];
+  if (!act || !preset.length) return 0;
+  applySemSeed(act);
+  const list = seedCourses(act.id, act.weeks, act.periods.length);
+  if (!list.length) return 0;
+  s.courses = s.courses.filter((c) => c.sem !== act.id).concat(list);
+  s.seedRev = rev;
+  return list.length;
 }
 
 function load() {
@@ -453,7 +470,7 @@ function renderManage() {
 
   const seedN = (window.SEED && Array.isArray(window.SEED.courses) ? window.SEED.courses : []).filter((c) => c && c.name).length;
   $('#data-seed').hidden = !seedN;
-  $('#build-tag').textContent = `本机代码版本 ${BUILD} · 当前学期 ${list.length} 门课 · 全部学期共 ${state.courses.length} 门`;
+  $('#build-tag').textContent = `本机代码版本 ${BUILD} · 当前学期 ${list.length} 门课 · 全部学期共 ${state.courses.length} 门${window.SEED && window.SEED.rev ? ' · 课表版本 ' + window.SEED.rev : ''}`;
 
   const hint = $('#install-hint');
   const isDesktop = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
@@ -797,11 +814,14 @@ setInterval(() => {
 
 state = load();
 const autoSeeded = autoSeedActive(state);
+let autoUpdated = 0;
 if (!localStorage.getItem(KEY) || autoSeeded) save();
+else autoUpdated = autoApplySeedRev(state);
 shownWeek = semWeek() ?? 1;
 bind();
 renderAll();
 if (autoSeeded) toast(`已自动载入预设课表（${autoSeeded} 门课）`);
+if (autoUpdated) { save(); toast(`课表已自动更新（${autoUpdated} 门课）`); }
 registerSW();
 
 /* 开机自启时网络往往还没就绪，Service Worker 只能端出缓存里的旧代码；等网络恢复自动刷一次 */
